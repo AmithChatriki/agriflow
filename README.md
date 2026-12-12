@@ -115,6 +115,14 @@ Open http://localhost:5173.
 3. Log back in as the farmer and move the order to delivered.
 4. Log in as the consumer again and leave a review.
 
+## Deploying to Vercel
+
+The frontend and the Flask backend deploy together as one Vercel project. `vercel.json` builds the React app and sends every `/api/*` request to `api/index.py`, which runs the Flask app as a serverless function.
+
+1. On Vercel, choose Import Project and pick this repository. Keep the root directory as the repository root.
+2. Add two environment variables: `SUPABASE_URL` and `SUPABASE_SERVICE_KEY`.
+3. Deploy. Every push to `main` redeploys automatically.
+
 ## API overview
 
 | Method | Endpoint | Who |
