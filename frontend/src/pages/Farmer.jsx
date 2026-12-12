@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../api";
+import { api, uploadImage } from "../api";
 import { useAuth } from "../AuthContext";
 
 const CATEGORIES = ["Vegetables", "Fruits", "Grains", "Dairy", "Spices", "Other"];
@@ -15,6 +15,24 @@ const EMPTY = {
 function ProductForm({ initial, onSave, onCancel, busy }) {
   const [form, setForm] = useState(initial);
   const set = (field) => (e) => setForm({ ...form, [field]: e.target.value });
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+
+  async function pickImage(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    setUploadError("");
+    try {
+      const url = await uploadImage(file);
+      setForm((f) => ({ ...f, image_url: url }));
+    } catch (err) {
+      setUploadError(err.message);
+    } finally {
+      setUploading(false);
+      e.target.value = "";
+    }
+  }
 
   return (
     <form
@@ -51,13 +69,58 @@ function ProductForm({ initial, onSave, onCancel, busy }) {
         </div>
       </div>
 
-      <label>Image link (optional)</label>
-      <input value={form.image_url} onChange={set("image_url")} placeholder="https://..." />
+      <label>Photo (optional, JPG/PNG/WEBP up to 2 MB)</label>
+      {form.image_url && (
+        <div className="image-preview">
+          <img src={form.image_url} alt="Product" />
+          <button type="button" className="link-btn" onClick={() => setForm({ ...form, image_url: "" })}>
+            Remove photo
+          </button>
+        </div>
+      )}
+      <input type="file" accept="image/jpeg,image/png,image/webp" onChange={pickImage} disabled={uploading} />
+      {uploading && <p className="small">Uploading photo...</p>}
+      {uploadError && <p className="error">{uploadError}</p>}
 
       <div className="actions">
-        <button className="btn" disabled={busy}>{busy ? "Saving..." : "Save product"}</button>
+        <button className="btn" disabled={busy || uploading}>{busy ? "Saving..." : "Save product"}</button>
         <button type="button" className="btn-plain" onClick={onCancel}>Cancel</button>
       </div>
+    </form>
+  );
+}
+
+/* ---------- UPI ID for receiving payments ---------- */
+
+function UpiSettings() {
+  const { profile, setProfile } = useAuth();
+  const [upiId, setUpiId] = useState(profile.upi_id || "");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  async function save(e) {
+    e.preventDefault();
+    setMessage("");
+    setError("");
+    try {
+      const updated = await api("/me/upi", { method: "PUT", body: { upi_id: upiId } });
+      setProfile(updated);
+      setMessage(updated.upi_id ? "Saved. Customers can now pay you by UPI." : "UPI ID removed.");
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  return (
+    <form className="row upi-settings" onSubmit={save}>
+      <div className="grow">
+        <strong>Your UPI ID</strong>
+        <p className="small">Customers who choose UPI pay straight into this ID. Leave empty to accept cash only.</p>
+        {message && <p className="small green-text">{message}</p>}
+        {error && <p className="error">{error}</p>}
+      </div>
+      <input value={upiId} onChange={(e) => setUpiId(e.target.value.trim())} placeholder="name@okaxis" />
+      <button className="btn">Save</button>
     </form>
   );
 }
@@ -150,6 +213,7 @@ function MyProducts() {
 
   return (
     <>
+      <UpiSettings />
       <button className="btn" onClick={() => setMode("add")}>+ Add product</button>
       {error && <p className="error">{error}</p>}
       {products.length === 0 && <p className="muted">You have not listed any products yet.</p>}
@@ -160,6 +224,9 @@ function MyProducts() {
           const label = outOfStock ? "Out of stock" : p.is_available ? "Live" : "Hidden";
           return (
             <div className="row" key={p.id}>
+              {p.image_url
+                ? <img className="row-thumb" src={p.image_url} alt={p.name} />
+                : <div className="row-thumb empty" />}
               <div className="grow">
                 <strong>{p.name}</strong>
                 <p className="small">
@@ -183,6 +250,9 @@ function MyProducts() {
 }
 
 /* ---------- Tab 2: incoming orders ---------- */
+
+const PAYMENT_LABEL = { cod: "Cash on delivery", upi: "UPI", online: "Online (simulated)" };
+const PAYMENT_STATUS = { pending: "not paid yet", verifying: "checking UPI payment", paid: "paid" };
 
 const NEXT = {
   placed: ["accepted", "Accept order"],
@@ -214,6 +284,15 @@ function IncomingOrders() {
       .finally(() => setLoading(false));
 
   useEffect(() => { load(); }, []);
+
+  async function confirmPayment(order, received) {
+    try {
+      await api(`/orders/${order.id}/payment`, { method: "PUT", body: { received } });
+      load();
+    } catch (e) {
+      setError(e.message);
+    }
+  }
 
   async function advance(order) {
     const [status] = NEXT[order.status];
@@ -252,8 +331,20 @@ function IncomingOrders() {
             </p>
             <p className="small">Deliver to: {o.delivery_address}</p>
             <p className="small">
-              Payment: {o.payment_method === "cod" ? "Cash on delivery" : "Online"} ({o.payment_status})
+              Payment: {PAYMENT_LABEL[o.payment_method]} ({PAYMENT_STATUS[o.payment_status]})
             </p>
+            {o.payment_method === "upi" && o.payment_status === "verifying" && (
+              <div className="upi-note">
+                <p className="small">
+                  Customer says they paid. UPI reference (UTR): <strong>{o.upi_ref}</strong>.
+                  Check your bank or UPI app for this amount before confirming.
+                </p>
+                <div className="actions">
+                  <button className="btn" onClick={() => confirmPayment(o, true)}>Payment received</button>
+                  <button className="btn-plain" onClick={() => confirmPayment(o, false)}>Not received</button>
+                </div>
+              </div>
+            )}
             <p className="price">Your items: Rs. {total.toFixed(2)}</p>
 
             {NEXT[o.status] && (

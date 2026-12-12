@@ -12,6 +12,7 @@ export default function Cart() {
   const [payment, setPayment] = useState("cod");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const farmerCount = new Set(items.map((i) => i.product.farmer_id)).size;
 
   if (!profile) {
     return <p>Please <Link to="/login">login</Link> to view your cart.</p>;
@@ -45,6 +46,7 @@ export default function Cart() {
       });
       clearCart();
       navigate("/orders");
+      window.scrollTo(0, 0);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -85,8 +87,15 @@ export default function Cart() {
         <label>Payment method</label>
         <select value={payment} onChange={(e) => setPayment(e.target.value)}>
           <option value="cod">Cash on delivery</option>
-          <option value="online">Online payment (simulated)</option>
+          <option value="upi">UPI (GPay, PhonePe, Paytm...)</option>
         </select>
+        {payment === "upi" && (
+          <p className="small">
+            {farmerCount > 1
+              ? "Your cart has products from more than one farmer. UPI pays one farmer directly, so please place a separate order per farmer."
+              : "After placing the order you will see a QR code to pay the farmer directly."}
+          </p>
+        )}
 
         <p className="total">Total: Rs. {total.toFixed(2)}</p>
         {error && <p className="error">{error}</p>}

@@ -5,6 +5,7 @@ create table profiles (
   full_name text not null,
   phone text,
   address text,
+  upi_id text,
   role text not null check (role in ('farmer', 'consumer')),
   created_at timestamptz default now()
 );
@@ -28,8 +29,9 @@ create table orders (
   consumer_id uuid not null references profiles(id),
   total_amount numeric(10,2) not null,
   delivery_address text not null,
-  payment_method text not null check (payment_method in ('cod', 'online')),
-  payment_status text not null default 'pending' check (payment_status in ('pending', 'paid')),
+  payment_method text not null check (payment_method in ('cod', 'online', 'upi')),
+  payment_status text not null default 'pending' check (payment_status in ('pending', 'verifying', 'paid')),
+  upi_ref text,
   status text not null default 'placed' check (status in ('placed', 'accepted', 'shipped', 'delivered', 'cancelled')),
   created_at timestamptz default now()
 );

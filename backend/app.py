@@ -1,4 +1,6 @@
 import os
+import re
+import uuid
 from functools import wraps
 from flask import Flask, jsonify, request
 from flask_cors import CORS
@@ -141,6 +143,66 @@ def me():
     return jsonify(request.profile)
 
 
+UPI_ID_PATTERN = re.compile(r"^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$")
+
+
+@app.put("/api/me/upi")
+@login_required(roles=["farmer"])
+def set_upi_id():
+    """Farmers save the UPI ID that customers pay into."""
+    upi_id = ((request.get_json(silent=True) or {}).get("upi_id") or "").strip()
+    if upi_id and not UPI_ID_PATTERN.match(upi_id):
+        return error("That does not look like a UPI ID (example: name@okaxis)")
+    result = (
+        supabase.table("profiles")
+        .update({"upi_id": upi_id or None})
+        .eq("id", request.profile["id"])
+        .execute()
+    )
+    return jsonify(result.data[0])
+
+
+# ---------- Image upload ----------
+
+IMAGE_BUCKET = "product-images"
+IMAGE_TYPES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
+MAX_IMAGE_BYTES = 2 * 1024 * 1024  # 2 MB
+
+
+def ensure_image_bucket():
+    """Creates the public storage bucket the first time it is needed."""
+    try:
+        supabase.storage.get_bucket(IMAGE_BUCKET)
+    except Exception:
+        supabase.storage.create_bucket(IMAGE_BUCKET, options={"public": True})
+
+
+@app.post("/api/upload")
+@login_required(roles=["farmer"])
+def upload_image():
+    file = request.files.get("image")
+    if file is None:
+        return error("Please choose an image")
+    ext = IMAGE_TYPES.get(file.mimetype)
+    if not ext:
+        return error("Only JPG, PNG or WEBP images are allowed")
+    data = file.read()
+    if len(data) > MAX_IMAGE_BYTES:
+        return error("Image must be smaller than 2 MB")
+
+    path = f"{request.profile['id']}/{uuid.uuid4().hex}.{ext}"
+    try:
+        ensure_image_bucket()
+        supabase.storage.from_(IMAGE_BUCKET).upload(
+            path, data, {"content-type": file.mimetype}
+        )
+    except Exception as e:
+        return error(f"Could not upload image: {e}", 500)
+
+    url = supabase.storage.from_(IMAGE_BUCKET).get_public_url(path)
+    return jsonify({"url": url.rstrip("?")}), 201
+
+
 # ---------- Products ----------
 
 PRODUCT_FIELDS = ["name", "category", "description", "price",
@@ -268,8 +330,8 @@ def place_order():
         return error("Your cart is empty")
     if not address:
         return error("Delivery address is required")
-    if payment_method not in ("cod", "online"):
-        return error("Payment method must be 'cod' or 'online'")
+    if payment_method not in ("cod", "upi"):
+        return error("Payment method must be 'cod' or 'upi'")
 
     # Combine repeated products and validate quantities
     wanted = {}
@@ -301,13 +363,24 @@ def place_order():
         total += float(p["price"]) * qty
         lines.append((p, qty))
 
+    # UPI money goes straight to one farmer's UPI ID, so one farmer per UPI order
+    if payment_method == "upi":
+        farmer_ids = {p["farmer_id"] for p, _ in lines}
+        if len(farmer_ids) > 1:
+            return error("UPI works for one farmer per order. Please order from each farmer separately, or choose cash on delivery.")
+        farmer = (
+            supabase.table("profiles").select("upi_id")
+            .eq("id", farmer_ids.pop()).execute().data
+        )
+        if not farmer or not farmer[0].get("upi_id"):
+            return error("This farmer has not added a UPI ID yet. Please choose cash on delivery.")
+
     order = supabase.table("orders").insert({
         "consumer_id": request.profile["id"],
         "total_amount": round(total, 2),
         "delivery_address": address,
         "payment_method": payment_method,
-        # Online payment is simulated for this project
-        "payment_status": "paid" if payment_method == "online" else "pending",
+        "payment_status": "pending",
     }).execute().data[0]
 
     try:
@@ -338,7 +411,7 @@ def place_order():
 def my_orders():
     result = (
         supabase.table("orders")
-        .select("*, order_items(*, products(name, unit))")
+        .select("*, order_items(*, products(name, unit), profiles(full_name, upi_id))")
         .eq("consumer_id", request.profile["id"])
         .order("created_at", desc=True)
         .execute()
@@ -373,13 +446,73 @@ def cancel_order(order_id):
     return jsonify({"message": "Order cancelled"})
 
 
+UTR_PATTERN = re.compile(r"^\d{12}$")
+
+
+@app.put("/api/orders/<order_id>/upi-ref")
+@login_required(roles=["consumer"])
+def submit_upi_ref(order_id):
+    """After paying in their UPI app, the customer sends the 12 digit UTR number."""
+    utr = ((request.get_json(silent=True) or {}).get("upi_ref") or "").strip()
+    if not UTR_PATTERN.match(utr):
+        return error("The UPI reference (UTR) is the 12 digit number shown in your UPI app after paying")
+
+    rows = (
+        supabase.table("orders").select("*")
+        .eq("id", order_id).eq("consumer_id", request.profile["id"])
+        .execute().data
+    )
+    if not rows:
+        return error("Order not found", 404)
+    order = rows[0]
+    if order["payment_method"] != "upi" or order["status"] == "cancelled":
+        return error("This order does not need a UPI payment")
+    if order["payment_status"] == "paid":
+        return error("This order is already paid")
+
+    updated = (
+        supabase.table("orders")
+        .update({"upi_ref": utr, "payment_status": "verifying"})
+        .eq("id", order_id).execute()
+    )
+    return jsonify(updated.data[0])
+
+
+@app.put("/api/orders/<order_id>/payment")
+@login_required(roles=["farmer"])
+def confirm_upi_payment(order_id):
+    """The farmer checks their bank or UPI app and confirms or rejects the payment."""
+    received = (request.get_json(silent=True) or {}).get("received")
+    if not isinstance(received, bool):
+        return error("'received' must be true or false")
+
+    mine = (
+        supabase.table("order_items").select("id")
+        .eq("order_id", order_id).eq("farmer_id", request.profile["id"])
+        .execute().data
+    )
+    if not mine:
+        return error("Order not found", 404)
+
+    order = supabase.table("orders").select("*").eq("id", order_id).execute().data[0]
+    if order["payment_method"] != "upi":
+        return error("This is not a UPI order")
+
+    changes = (
+        {"payment_status": "paid"} if received
+        else {"payment_status": "pending", "upi_ref": None}
+    )
+    updated = supabase.table("orders").update(changes).eq("id", order_id).execute()
+    return jsonify(updated.data[0])
+
+
 @app.get("/api/farmer/orders")
 @login_required(roles=["farmer"])
 def farmer_orders():
     result = (
         supabase.table("order_items")
         .select("*, products(name, unit), "
-                "orders(id, status, payment_method, payment_status, delivery_address, created_at, "
+                "orders(id, status, payment_method, payment_status, upi_ref, delivery_address, created_at, "
                 "profiles(full_name, phone))")
         .eq("farmer_id", request.profile["id"])
         .execute()
@@ -402,12 +535,12 @@ def update_order_status(order_id):
     if not mine:
         return error("Order not found", 404)
 
-    current = supabase.table("orders").select("status").eq("id", order_id).execute().data[0]
+    current = supabase.table("orders").select("status, payment_method").eq("id", order_id).execute().data[0]
     if current["status"] in ("cancelled", "delivered"):
         return error(f"This order is already {current['status']}")
 
     changes = {"status": new_status}
-    if new_status == "delivered":
+    if new_status == "delivered" and current["payment_method"] == "cod":
         changes["payment_status"] = "paid"   # cash collected on delivery
     updated = supabase.table("orders").update(changes).eq("id", order_id).execute()
     return jsonify(updated.data[0])

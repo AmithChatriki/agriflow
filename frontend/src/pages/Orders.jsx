@@ -2,6 +2,10 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../AuthContext";
+import UpiPay from "../UpiPay";
+
+const PAYMENT_LABEL = { cod: "Cash on delivery", upi: "UPI", online: "Online (simulated)" };
+const PAYMENT_STATUS = { pending: "not paid yet", verifying: "checking UPI payment", paid: "paid" };
 
 function ReviewForm({ productId }) {
   const [rating, setRating] = useState(5);
@@ -92,10 +96,14 @@ export default function Orders() {
           ))}
 
           <p className="small">
-            Payment: {o.payment_method === "cod" ? "Cash on delivery" : "Online"} ({o.payment_status})
+            Payment: {PAYMENT_LABEL[o.payment_method]} ({PAYMENT_STATUS[o.payment_status]})
           </p>
           <p className="small">Deliver to: {o.delivery_address}</p>
           <p className="price">Total: Rs. {o.total_amount}</p>
+
+          {o.payment_method === "upi" && o.status !== "cancelled" && (
+            <UpiPay order={o} onDone={load} />
+          )}
 
           {o.status === "placed" && (
             <button className="btn-danger" onClick={() => cancel(o.id)}>Cancel order</button>

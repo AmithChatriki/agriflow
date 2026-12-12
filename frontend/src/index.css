@@ -109,3 +109,29 @@ input, select {
 
 .rating { margin: 2px 0 6px; }
 .stars { color: #f9a825; letter-spacing: 1px; }
+
+/* Product photos */
+.image-preview { display: flex; align-items: center; gap: 12px; }
+.image-preview img { width: 96px; height: 72px; object-fit: cover; border-radius: 8px; }
+.row-thumb { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; flex-shrink: 0; }
+.row-thumb.empty { background: #e8f5e9; }
+.thumb.empty { background: #e8f5e9; }
+
+/* UPI */
+.upi-settings { margin-bottom: 16px; flex-wrap: wrap; }
+.upi-settings input { width: 220px; }
+.green-text { color: #2e7d32; }
+.upi-box {
+  display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap;
+  border: 1px solid #c8e6c9; background: #f6fbf6; border-radius: 12px;
+  padding: 16px; margin-top: 10px;
+}
+.upi-qr { background: white; padding: 10px; border-radius: 8px; line-height: 0; }
+.upi-steps { flex: 1; min-width: 220px; }
+.upi-steps p { margin: 4px 0; }
+.upi-open { display: inline-block; margin: 6px 0 10px; }
+.upi-ref { display: flex; gap: 8px; }
+.upi-ref input { max-width: 180px; letter-spacing: 1px; }
+.upi-note {
+  background: #fff8e1; border-radius: 8px; padding: 10px 12px; margin: 8px 0;
+}

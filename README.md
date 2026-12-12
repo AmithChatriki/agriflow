@@ -10,14 +10,16 @@ Farmers usually sell through several intermediaries (local traders, wholesalers,
 
 **Farmer**
 - Sign up and log in
-- Add, edit, hide and delete products
+- Add, edit, hide and delete products, with a product photo
+- Add a UPI ID to receive payments directly, and confirm UPI payments
 - See incoming orders and update them: accepted, shipped, delivered
 
 **Consumer**
 - Sign up and log in
 - Browse, search and filter products by category
 - See average ratings on each product
-- Add to cart and place an order (cash on delivery or simulated online payment)
+- Add to cart and place an order (cash on delivery or UPI)
+- Pay by UPI QR code or UPI app link, then submit the UPI reference (UTR)
 - View order history and cancel an order before it is accepted
 - Review a product after it is delivered
 
@@ -67,6 +69,8 @@ cd agriflow
 
 1. Create a project at supabase.com.
 2. Open the SQL Editor and run the table setup script from `database/schema.sql`.
+   If your database was created before UPI support, run `database/migration_upi_images.sql` once instead.
+3. Product photos are stored in a public Supabase Storage bucket called `product-images`. The backend creates it on the first upload.
 
 ### 3. Backend
 
@@ -126,7 +130,8 @@ Open http://localhost:5173.
 
 ## Notes and limitations
 
-- Online payment is simulated. No real payment gateway is connected.
+- UPI payments go straight from the customer's UPI app to the farmer's UPI ID, so there are no gateway fees. The app cannot see the bank, so the farmer confirms each payment after checking their UPI app.
+- A UPI order can contain products from one farmer only.
 - One order has one status, even if the cart contains products from different farmers.
 - This is a college project and has not been hardened for production use.
 
